@@ -1,0 +1,8 @@
+.vscode/**
+src/**
+test/**
+node_modules/**
+tsconfig.json
+esbuild.config.mjs
+*.vsix
+dist/test/**

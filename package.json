@@ -1,0 +1,128 @@
+{
+  "name": "visual-code-explorer",
+  "displayName": "Visual Code Explorer",
+  "description": "Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects — visualizes Frontend, Proxy, Backend, Database, and Docker wiring.",
+  "version": "1.0.1",
+  "author": "Hanjo Winter",
+  "publisher": "hanjo-winter",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "architecture",
+    "graph",
+    "dependency",
+    "fullstack",
+    "visualization",
+    "obsidian",
+    "express",
+    "react",
+    "vite"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "code-explorer",
+          "title": "Visual Code Explorer",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "code-explorer": [
+        {
+          "id": "codeExplorer.overview",
+          "name": "Architecture Overview"
+        },
+        {
+          "id": "codeExplorer.diagnostics",
+          "name": "Loose Ends & Warnings"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "codeExplorer.openGraph",
+        "title": "Open Architecture Graph",
+        "category": "Visual Code Explorer",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "codeExplorer.refresh",
+        "title": "Refresh Analysis",
+        "category": "Visual Code Explorer",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codeExplorer.selectWorkspace",
+        "title": "Select Target Project Folder",
+        "category": "Visual Code Explorer",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "codeExplorer.focusFile",
+        "title": "Reveal Active File in Graph",
+        "category": "Visual Code Explorer",
+        "icon": "$(target)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "codeExplorer.openGraph",
+          "when": "view == codeExplorer.overview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codeExplorer.selectWorkspace",
+          "when": "view == codeExplorer.overview",
+          "group": "navigation@2"
+        },
+        {
+          "command": "codeExplorer.refresh",
+          "when": "view == codeExplorer.overview",
+          "group": "navigation@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "codeExplorer.openGraph",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codeExplorer.focusFile",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "watch": "node esbuild.config.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node esbuild.config.mjs --test && node --test dist/test/analyzer.test.cjs",
+    "package": "npm run build && npx @vscode/vsce package --allow-missing-repository"
+  },
+  "dependencies": {
+    "d3-force": "^3.0.0",
+    "typescript": "^5.7.3",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.24.2"
+  }
+}

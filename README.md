@@ -1,7 +1,5 @@
 # Visual Code Explorer — VS Code Architecture Graph Extension
 
-By **Hanjo Winter**
-
 Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects. Visualizes how **Frontend modules, Vite/API proxies, Backend Express layers (Router → Controller → Service → Repository), SQL Database tables, Docker Compose services, `.env` variables, and external npm packages** connect together.
 
 ## Features

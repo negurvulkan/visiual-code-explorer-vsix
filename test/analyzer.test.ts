@@ -326,3 +326,109 @@ export class OrdersController {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("v1.2.0 analyzes polyglot React -> Vite Proxy -> Python FastAPI -> SQLAlchemy models & env vars", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vce-py-test-"));
+  try {
+    fs.mkdirSync(path.join(tmpDir, "frontend/src"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "backend/app/routers"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "backend/app/services"), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(tmpDir, "frontend/vite.config.ts"),
+      `export default { server: { proxy: { "/api": { target: "http://backend:8000", rewrite: (p) => p.replace(/^\\/api/, "") } } } };`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "frontend/src/api.ts"),
+      `export async function getUser(id: number) { return fetch(\`/api/users/\${id}\`); }`
+    );
+    fs.writeFileSync(path.join(tmpDir, ".env"), `DATABASE_URL=postgres://localhost/app\n`);
+
+    fs.writeFileSync(
+      path.join(tmpDir, "backend/app/models.py"),
+      `class User(Base):
+    __tablename__ = "users"
+    id: int
+    email: str
+`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "backend/app/services/user_service.py"),
+      `import os
+from sqlalchemy import select
+from ..models import User
+
+DB_URL = os.getenv("DATABASE_URL")
+
+async def find_user(uid: int):
+    return await session.execute(select(User))
+`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "backend/app/routers/users.py"),
+      `from fastapi import APIRouter
+from ..services.user_service import find_user
+
+router = APIRouter(prefix="/users")
+
+@router.get("/{user_id}")
+async def read_user(user_id: int):
+    return await find_user(user_id)
+`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "backend/app/main.py"),
+      `from fastapi import FastAPI
+from .routers import users
+
+app = FastAPI()
+app.include_router(users.router)
+`
+    );
+
+    const graph = await analyzeProject(tmpDir);
+    const nodeIds = new Set(graph.nodes.map((n) => n.id));
+
+    assert.ok(nodeIds.has("file:backend/app/main.py"), "Expected FastAPI main.py node");
+    assert.ok(nodeIds.has("file:backend/app/routers/users.py"), "Expected FastAPI router node");
+    assert.ok(nodeIds.has("db:users"), "Expected SQLAlchemy User model mapped to db:users");
+    assert.ok(nodeIds.has("pkg:fastapi"), "Expected external PyPI package node pkg:fastapi");
+    assert.ok(nodeIds.has("env:DATABASE_URL"), "Expected env:DATABASE_URL node");
+
+    // Proxy -> Python FastAPI router forward edge
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "proxy:frontend/vite.config.ts:/api" &&
+          e.target === "file:backend/app/routers/users.py" &&
+          e.kind === "proxy-forward"
+      ),
+      "Expected Vite proxy -> FastAPI users.py proxy-forward edge"
+    );
+
+    // Python service -> db:users query edge
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:backend/app/services/user_service.py" &&
+          e.target === "db:users" &&
+          e.kind === "db-query"
+      ),
+      "Expected user_service.py -> db:users SQLAlchemy query edge"
+    );
+
+    // Python service -> env:DATABASE_URL edge
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:backend/app/services/user_service.py" &&
+          e.target === "env:DATABASE_URL" &&
+          e.kind === "env-use"
+      ),
+      "Expected user_service.py -> env:DATABASE_URL edge"
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

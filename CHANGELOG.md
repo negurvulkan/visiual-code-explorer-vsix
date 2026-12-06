@@ -2,6 +2,14 @@
 
 All notable changes to **Visual Code Explorer** will be documented in this file.
 
+## [1.2.0] - 2026-12-06
+
+### Added
+- **Full Python Language Support (100% local, zero external binaries)**:
+  - `PythonModulePlugin`: Parses `.py` modules, internal relative/absolute imports, external PyPI packages (`fastapi`, `flask`, `django`, `sqlalchemy`, etc.), functions/methods as expandable satellite nodes, stubs (`pass` / `NotImplementedError`), and `os.getenv` / `os.environ` variables.
+  - **FastAPI, Flask & Django**: Extracts routes, `APIRouter`/`Blueprint`/`include()` mounts, and bridges them seamlessly to JS/TS Frontend `fetch`/`axios` calls and Vite/Nginx proxies.
+  - **SQLAlchemy / SQLModel / Django Models & Queries**: Extracts ORM model classes (`__tablename__`, `Base`, `SQLModel`, `models.Model`) into Database Table nodes with columns and wires SQLAlchemy, Django ORM, and raw SQL queries to them.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added

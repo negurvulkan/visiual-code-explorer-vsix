@@ -31,6 +31,7 @@ const RELEVANT_EXTENSIONS = new Set([
   ".vue",
   ".svelte",
   ".astro",
+  ".py",
   ".sql",
   ".prisma",
   ".conf",

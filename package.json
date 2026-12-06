@@ -3,8 +3,22 @@
   "displayName": "Visual Code Explorer",
   "description": "Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects — visualizes Frontend, Proxy, Backend, Database, and Docker wiring.",
   "version": "1.0.1",
+  "license": "MIT",
   "author": "Hanjo Winter",
   "publisher": "hanjo-winter",
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#14161b",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/negurvulkan/visiual-code-explorer-vsix.git"
+  },
+  "homepage": "https://github.com/negurvulkan/visiual-code-explorer-vsix#readme",
+  "bugs": {
+    "url": "https://github.com/negurvulkan/visiual-code-explorer-vsix/issues"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -112,7 +126,7 @@
     "watch": "node esbuild.config.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node esbuild.config.mjs --test && node --test dist/test/analyzer.test.cjs",
-    "package": "npm run build && npx @vscode/vsce package --allow-missing-repository"
+    "package": "npm run build && npx @vscode/vsce package"
   },
   "dependencies": {
     "d3-force": "^3.0.0",

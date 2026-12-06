@@ -3,6 +3,8 @@ import * as ts from "typescript";
 import type { AnalyzerContext, AnalyzerPlugin } from "../types";
 
 const VITE_CONFIG_RE = /(^|\/)vite\.config\.(ts|js|mjs|cjs)$/i;
+const NEXT_CONFIG_RE = /(^|\/)next\.config\.(ts|js|mjs|cjs)$/i;
+const NGINX_CONF_RE = /(^|\/)(?:nginx\.conf|.*\.conf)$/i;
 
 function joinPaths(prefix: string, local: string): string {
   const a = prefix === "/" ? "" : prefix.replace(/\/+$/, "");
@@ -151,6 +153,99 @@ export class ProxyAndApiBridgePlugin implements AnalyzerPlugin {
         ts.forEachChild(node, visit);
       };
       visit(sf);
+    }
+
+    // 1b. Parse Next.js rewrites (next.config.*) & Nginx reverse proxy (nginx.conf / *.conf)
+    for (const file of ctx.files) {
+      if (NEXT_CONFIG_RE.test(file.relPath)) {
+        let text = "";
+        try {
+          text = fs.readFileSync(file.absPath, "utf8");
+        } catch {
+          continue;
+        }
+        const rewriteRe =
+          /source\s*:\s*["'](\/[^"']+)["'][\s\S]*?destination\s*:\s*["']([^"']+)["']/g;
+        let m: RegExpExecArray | null;
+        while ((m = rewriteRe.exec(text)) !== null) {
+          const prefix = m[1].replace(/\/:path\*?$/, "").replace(/\/\*$/, "") || "/";
+          const target = m[2];
+          const line = text.slice(0, m.index).split("\n").length;
+          const destPath = target.replace(/^https?:\/\/[^/]+/i, "").replace(/\/:path\*?$/, "");
+          const stripPrefix =
+            prefix !== "/" && !destPath.startsWith(prefix) ? prefix : undefined;
+          const proxyNodeId = `proxy:${file.relPath}:${prefix}`;
+          ctx.proxyRules.push({
+            id: proxyNodeId,
+            nodeId: proxyNodeId,
+            configFileAbs: file.absPath,
+            configFileRel: file.relPath,
+            prefix,
+            target,
+            stripPrefix,
+            line,
+          });
+          ctx.addNode({
+            id: proxyNodeId,
+            label: `Next Rewrite ${prefix}`,
+            sublabel: `→ ${target}`,
+            kind: "proxy",
+            layer: "proxy",
+            role: "config",
+            location: { filePath: file.absPath, relativePath: file.relPath, line },
+            symbols: [],
+            externalImports: [],
+            envVars: [],
+            metadata: { prefix, target, stripPrefix: stripPrefix ?? "none", configFile: file.relPath },
+          });
+        }
+      } else if (NGINX_CONF_RE.test(file.relPath)) {
+        let text = "";
+        try {
+          text = fs.readFileSync(file.absPath, "utf8");
+        } catch {
+          continue;
+        }
+        const locRe = /location\s+(?:~\*?\s+|=\s+|\^~\s+)?(\/[^\s{]+)\s*\{([\s\S]*?)\}/g;
+        let m: RegExpExecArray | null;
+        while ((m = locRe.exec(text)) !== null) {
+          const prefix = m[1].replace(/\/+$/, "") || "/";
+          const body = m[2];
+          const passMatch = body.match(/proxy_pass\s+(https?:\/\/[^\s;]+)\s*;/i);
+          if (!passMatch) continue;
+          const target = passMatch[1];
+          const line = text.slice(0, m.index).split("\n").length;
+          const hasTargetPath = /^https?:\/\/[^/]+\//i.test(target);
+          const stripPrefix =
+            prefix !== "/" && (hasTargetPath || /\brewrite\s+\^?\/?/.test(body))
+              ? prefix
+              : undefined;
+          const proxyNodeId = `proxy:${file.relPath}:${prefix}`;
+          ctx.proxyRules.push({
+            id: proxyNodeId,
+            nodeId: proxyNodeId,
+            configFileAbs: file.absPath,
+            configFileRel: file.relPath,
+            prefix,
+            target,
+            stripPrefix,
+            line,
+          });
+          ctx.addNode({
+            id: proxyNodeId,
+            label: `Nginx ${prefix}`,
+            sublabel: `→ ${target}`,
+            kind: "proxy",
+            layer: "proxy",
+            role: "config",
+            location: { filePath: file.absPath, relativePath: file.relPath, line },
+            symbols: [],
+            externalImports: [],
+            envVars: [],
+            metadata: { prefix, target, stripPrefix: stripPrefix ?? "none", configFile: file.relPath },
+          });
+        }
+      }
     }
 
     // Also support package.json "proxy"

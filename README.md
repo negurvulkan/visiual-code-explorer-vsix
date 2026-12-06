@@ -2,7 +2,7 @@
 
 By **Hanjo Winter**
 
-Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects. Visualizes how **Frontend modules, Vite/API proxies, Backend Express layers (Router → Controller → Service → Repository), SQL Database tables, Docker Compose services, `.env` variables, and external npm packages** connect together.
+Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects (**React, Vue, Svelte, Astro, Angular, Next.js, Express, Fastify, Hono, Koa, NestJS, Prisma, Drizzle, Supabase, Mongoose, SQL, Vite, Nginx & Docker**). Visualizes how **Frontend modules, Reverse Proxies, Backend layers, Database schemas/tables, Docker Compose services, `.env` variables, and external npm packages** connect together.
 
 ## Features
 

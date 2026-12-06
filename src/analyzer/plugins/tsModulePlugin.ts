@@ -8,9 +8,126 @@ import type {
   SymbolInfo,
 } from "../../shared/graphTypes";
 import { toPosixPath } from "../fileScanner";
+import { extractScriptFromFile } from "../sfcExtractor";
 import type { AnalyzerContext, AnalyzerPlugin, ScannedFile } from "../types";
 
-const CODE_EXTS = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const CODE_EXTS = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".vue",
+  ".svelte",
+  ".astro",
+]);
+const NEXT_HTTP_EXPORTS = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+const NEST_HTTP_DECORATORS = new Set([
+  "Get",
+  "Post",
+  "Put",
+  "Patch",
+  "Delete",
+  "Head",
+  "Options",
+]);
+const PRISMA_OP_MAP: Record<string, string> = {
+  findMany: "SELECT",
+  findUnique: "SELECT",
+  findUniqueOrThrow: "SELECT",
+  findFirst: "SELECT",
+  findFirstOrThrow: "SELECT",
+  count: "SELECT",
+  aggregate: "SELECT",
+  groupBy: "SELECT",
+  create: "INSERT",
+  createMany: "INSERT",
+  createManyAndReturn: "INSERT",
+  update: "UPDATE",
+  updateMany: "UPDATE",
+  upsert: "UPSERT",
+  delete: "DELETE",
+  deleteMany: "DELETE",
+};
+const SUPABASE_OP_MAP: Record<string, string> = {
+  select: "SELECT",
+  insert: "INSERT",
+  update: "UPDATE",
+  upsert: "UPSERT",
+  delete: "DELETE",
+};
+const MONGOOSE_OP_MAP: Record<string, string> = {
+  find: "SELECT",
+  findOne: "SELECT",
+  findById: "SELECT",
+  countDocuments: "SELECT",
+  create: "INSERT",
+  insertMany: "INSERT",
+  updateOne: "UPDATE",
+  updateMany: "UPDATE",
+  findByIdAndUpdate: "UPDATE",
+  findOneAndUpdate: "UPDATE",
+  deleteOne: "DELETE",
+  deleteMany: "DELETE",
+  findByIdAndDelete: "DELETE",
+};
+
+function inferNextJsRoutePath(relPath: string): string | null {
+  const normalized = relPath.replace(/\\/g, "/");
+  const m = normalized.match(
+    /(?:^|\/)(?:src\/)?app(\/api(?:\/.*)?)\/route\.(?:ts|js|mjs|cjs)$/i
+  );
+  if (!m) return null;
+  const segments = m[1]
+    .split("/")
+    .filter(Boolean)
+    .filter((seg) => !(seg.startsWith("(") && seg.endsWith(")")))
+    .map((seg) => {
+      const dyn = seg.match(/^\[(?:\[\.{3}|\.{3})?([^\]]+?)\]\]?$/);
+      return dyn ? `:${dyn[1]}` : seg;
+    });
+  return "/" + segments.join("/");
+}
+
+function getDecoratorArg(
+  node: ts.Node,
+  names: Set<string>
+): { name: string; arg: string } | null {
+  if (!ts.canHaveDecorators(node)) return null;
+  const decorators = ts.getDecorators(node);
+  if (!decorators) return null;
+  for (const dec of decorators) {
+    if (
+      ts.isCallExpression(dec.expression) &&
+      ts.isIdentifier(dec.expression.expression) &&
+      names.has(dec.expression.expression.text)
+    ) {
+      const a0 = dec.expression.arguments[0];
+      const arg =
+        a0 &&
+        (ts.isStringLiteral(a0) || ts.isNoSubstitutionTemplateLiteral(a0))
+          ? a0.text
+          : "";
+      return { name: dec.expression.expression.text, arg };
+    }
+  }
+  return null;
+}
+
+function joinUrlSegments(a: string, b: string): string {
+  const pa = a === "/" ? "" : a.replace(/\/+$/, "");
+  const pb = b === "/" ? "" : b.startsWith("/") ? b : `/${b}`;
+  return `${pa}${pb}` || "/";
+}
 const CONFIG_FILE_RE =
   /(^|\/)(vite|vitest|webpack|rollup|babel|eslint|prettier|tailwind|postcss|jest|next|nuxt|svelte|astro)\.config\.(ts|js|mjs|cjs)$/i;
 const HTTP_METHODS = new Set([
@@ -76,6 +193,9 @@ function resolveRelativeImport(
       `${rawTarget}.js`,
       `${rawTarget}.jsx`,
       `${rawTarget}.mjs`,
+      `${rawTarget}.vue`,
+      `${rawTarget}.svelte`,
+      `${rawTarget}.astro`,
       path.join(rawTarget, "index.ts"),
       path.join(rawTarget, "index.tsx"),
       path.join(rawTarget, "index.js"),
@@ -339,21 +459,14 @@ export class TsModulePlugin implements AnalyzerPlugin {
         continue;
       }
 
-      const scriptKind =
-        file.ext === ".tsx"
-          ? ts.ScriptKind.TSX
-          : file.ext === ".jsx"
-            ? ts.ScriptKind.JSX
-            : file.ext === ".js" || file.ext === ".mjs" || file.ext === ".cjs"
-              ? ts.ScriptKind.JS
-              : ts.ScriptKind.TS;
+      const extracted = extractScriptFromFile(sourceText, file.ext);
 
       const sf = ts.createSourceFile(
         file.absPath,
-        sourceText,
+        extracted.code,
         ts.ScriptTarget.Latest,
         true,
-        scriptKind
+        extracted.scriptKind
       );
 
       const nodeId = fileNodeId(file.relPath);
@@ -376,7 +489,7 @@ export class TsModulePlugin implements AnalyzerPlugin {
         externalImports: [],
         envVars: [],
         metadata: {
-          lines: sf.getLineAndCharacterOfPosition(sourceText.length).line + 1,
+          lines: sourceText.split("\n").length,
         },
       };
       ctx.addNode(node);
@@ -630,10 +743,12 @@ export class TsModulePlugin implements AnalyzerPlugin {
             ? symbolNodeId(nodeId, `fn:${enclosingFn}`)
             : undefined;
 
-          // 3a. fetch(url, options?)
+          // 3a. fetch / $fetch / ofetch(url, options?)
           if (
             ts.isIdentifier(astNode.expression) &&
-            astNode.expression.text === "fetch" &&
+            (astNode.expression.text === "fetch" ||
+              astNode.expression.text === "$fetch" ||
+              astNode.expression.text === "ofetch") &&
             astNode.arguments.length >= 1
           ) {
             const rawUrl = extractUrlTemplate(astNode.arguments[0]);
@@ -660,20 +775,26 @@ export class TsModulePlugin implements AnalyzerPlugin {
                 line,
                 httpMethod: method,
                 httpPath: normalizedPath,
-                detail: enclosingFn ? `via ${enclosingFn}()` : "fetch()",
+                detail: enclosingFn ? `via ${enclosingFn}()` : `${astNode.expression.text}()`,
               });
             }
           }
 
-          // 3b. Property access calls: axios.get(...), app.use(...), router.get(...), pool.query(...), service.foo(...)
+          // 3b. Property access calls: axios/ky/this.http.get(...), app.use/route(...), fastify.register(...), router/fastify/hono.get(...), SQL/ORM queries, symbol calls
           if (ts.isPropertyAccessExpression(astNode.expression)) {
             const objExpr = astNode.expression.expression;
             const propName = astNode.expression.name.text;
-            const objName = ts.isIdentifier(objExpr) ? objExpr.text : undefined;
+            const objName = ts.isIdentifier(objExpr)
+              ? objExpr.text
+              : ts.isPropertyAccessExpression(objExpr) &&
+                  objExpr.expression.kind === ts.SyntaxKind.ThisKeyword
+                ? objExpr.name.text
+                : undefined;
 
-            // axios.<method>(url)
+            // axios / ky / Angular this.http / httpClient / apiClient.<method>(url)
             if (
-              objName === "axios" &&
+              objName &&
+              /^(?:axios|ky|http|httpClient|apiClient)$/i.test(objName) &&
               HTTP_METHODS.has(propName.toLowerCase()) &&
               astNode.arguments.length >= 1
             ) {
@@ -701,14 +822,14 @@ export class TsModulePlugin implements AnalyzerPlugin {
                   line,
                   httpMethod: method,
                   httpPath: normalizedPath,
-                  detail: enclosingFn ? `via ${enclosingFn}()` : "axios",
+                  detail: enclosingFn ? `via ${enclosingFn}()` : objName,
                 });
               }
             }
 
-            // Express mount: app.use("/prefix", someRouter)
+            // Express app.use("/prefix", router) & Hono app.route("/prefix", subApp)
             if (
-              propName === "use" &&
+              (propName === "use" || propName === "route") &&
               astNode.arguments.length >= 2 &&
               (ts.isStringLiteral(astNode.arguments[0]) ||
                 ts.isNoSubstitutionTemplateLiteral(astNode.arguments[0]))
@@ -731,22 +852,60 @@ export class TsModulePlugin implements AnalyzerPlugin {
                     target: binding.targetNodeId,
                     kind: "route-mount",
                     label: prefix,
-                    detail: `app.use("${prefix}", ${targetArg.text})`,
+                    detail: `${objName ?? "app"}.${propName}("${prefix}", ${targetArg.text})`,
                     line,
                   });
                 }
               }
             }
 
-            // Express route: router.get("/path", handler) or app.get("/status", handler)
+            // Fastify: fastify.register(routesPlugin, { prefix: "/prefix" })
+            if (
+              propName === "register" &&
+              astNode.arguments.length >= 2 &&
+              ts.isIdentifier(astNode.arguments[0]) &&
+              ts.isObjectLiteralExpression(astNode.arguments[1])
+            ) {
+              const targetArg = astNode.arguments[0];
+              const binding = importMap.get(targetArg.text);
+              for (const prop of astNode.arguments[1].properties) {
+                if (
+                  ts.isPropertyAssignment(prop) &&
+                  ts.isIdentifier(prop.name) &&
+                  prop.name.text === "prefix" &&
+                  (ts.isStringLiteral(prop.initializer) ||
+                    ts.isNoSubstitutionTemplateLiteral(prop.initializer))
+                ) {
+                  const prefix = normalizeUrlPath(prop.initializer.text);
+                  ctx.expressMounts.push({
+                    appNodeId: nodeId,
+                    prefix,
+                    targetNodeId: binding?.targetNodeId,
+                    targetVarName: targetArg.text,
+                    line,
+                  });
+                  if (binding?.targetNodeId) {
+                    ctx.addEdge({
+                      id: `edge:mount:${nodeId}->${binding.targetNodeId}:${prefix}`,
+                      source: nodeId,
+                      target: binding.targetNodeId,
+                      kind: "route-mount",
+                      label: prefix,
+                      detail: `fastify.register(${targetArg.text}, { prefix: "${prefix}" })`,
+                      line,
+                    });
+                  }
+                }
+              }
+            }
+
+            // Express / Fastify / Hono / Koa route: router.get("/path", handler)
             if (
               HTTP_METHODS.has(propName.toLowerCase()) &&
               objName &&
-              objName !== "axios" &&
-              objName !== "params" &&
-              objName !== "searchParams" &&
-              objName !== "headers" &&
-              objName !== "map" &&
+              !/^(?:axios|ky|http|httpClient|apiClient|params|searchParams|headers|map)$/i.test(
+                objName
+              ) &&
               astNode.arguments.length >= 2 &&
               (ts.isStringLiteral(astNode.arguments[0]) ||
                 ts.isNoSubstitutionTemplateLiteral(astNode.arguments[0]))
@@ -782,7 +941,12 @@ export class TsModulePlugin implements AnalyzerPlugin {
                   `route:${method}:${localPath}`
                 );
                 const isMountedOnApp =
-                  objName === "app" || role === "app" || role === "server";
+                  objName === "app" ||
+                  objName === "fastify" ||
+                  objName === "server" ||
+                  objName === "hono" ||
+                  role === "app" ||
+                  role === "server";
 
                 ctx.expressRoutes.push({
                   id: routeId,
@@ -808,7 +972,7 @@ export class TsModulePlugin implements AnalyzerPlugin {
                     line,
                     httpMethod: method,
                     httpPath: localPath,
-                    detail: handlerName ? `→ ${handlerName}` : "Express Route",
+                    detail: handlerName ? `→ ${handlerName}` : "HTTP Route",
                   },
                   true
                 );
@@ -826,37 +990,126 @@ export class TsModulePlugin implements AnalyzerPlugin {
               }
             }
 
-            // SQL query: pool.query("SELECT ..."), client.query(...), db.execute(...)
+            // SQL query: pool.query("SELECT ..."), client.query(...), db.execute(...), prisma.$queryRaw(...)
+            const recordDbQuery = (op: string, tableName: string, snippet: string) => {
+              const tbl = tableName.toLowerCase();
+              ctx.sqlQueries.push({
+                sourceNodeId: nodeId,
+                sourceFileAbs: file.absPath,
+                sourceFileRel: file.relPath,
+                functionName: enclosingFn,
+                symbolId: enclosingSymId,
+                operation: op,
+                tableName: tbl,
+                snippet: snippet.replace(/\s+/g, " ").trim().slice(0, 140),
+                line,
+              });
+              node.symbols.push({
+                id: `sym-sql:${nodeId}:${line}:${op}:${tbl}`,
+                name: `${op} ${tbl}`,
+                kind: "sql-query",
+                line,
+                sqlOp: op,
+                sqlTable: tbl,
+                sqlSnippet: snippet.replace(/\s+/g, " ").trim().slice(0, 140),
+                detail: enclosingFn ? `in ${enclosingFn}()` : "DB Query",
+              });
+            };
+
             if (
-              (propName === "query" || propName === "execute") &&
+              (propName === "query" ||
+                propName === "execute" ||
+                propName === "$queryRaw" ||
+                propName === "$executeRaw") &&
               astNode.arguments.length >= 1
             ) {
               const sqlText = extractUrlTemplate(astNode.arguments[0]);
               if (sqlText) {
                 const matches = extractSqlFromString(sqlText);
                 for (const m of matches) {
-                  ctx.sqlQueries.push({
-                    sourceNodeId: nodeId,
-                    sourceFileAbs: file.absPath,
-                    sourceFileRel: file.relPath,
-                    functionName: enclosingFn,
-                    symbolId: enclosingSymId,
-                    operation: m.operation,
-                    tableName: m.tableName,
-                    snippet: sqlText.replace(/\s+/g, " ").trim().slice(0, 140),
-                    line,
-                  });
-                  node.symbols.push({
-                    id: `sym-sql:${nodeId}:${line}:${m.operation}:${m.tableName}`,
-                    name: `${m.operation} ${m.tableName}`,
-                    kind: "sql-query",
-                    line,
-                    sqlOp: m.operation,
-                    sqlTable: m.tableName,
-                    sqlSnippet: sqlText.replace(/\s+/g, " ").trim().slice(0, 140),
-                    detail: enclosingFn ? `in ${enclosingFn}()` : "SQL Query",
-                  });
+                  recordDbQuery(m.operation, m.tableName, sqlText);
                 }
+              }
+            }
+
+            // Prisma: prisma.<model>.findMany/create/update/delete(...)
+            if (
+              propName in PRISMA_OP_MAP &&
+              ts.isPropertyAccessExpression(objExpr)
+            ) {
+              const modelName = objExpr.name.text;
+              const rootText = objExpr.expression.getText(sf);
+              if (/(?:^|\.)(?:prisma|tx|prismaClient)$/i.test(rootText)) {
+                recordDbQuery(
+                  PRISMA_OP_MAP[propName],
+                  modelName,
+                  astNode.getText(sf)
+                );
+              }
+            }
+
+            // Supabase: supabase.from("table").select/insert/update/upsert/delete(...)
+            if (propName in SUPABASE_OP_MAP) {
+              const chainText = objExpr.getText(sf);
+              const fromMatch = chainText.match(
+                /\b(?:supabase|supabaseClient|sb)\s*\.\s*from\s*\(\s*["'`]([a-zA-Z0-9_]+)["'`]\s*\)/i
+              );
+              if (fromMatch) {
+                recordDbQuery(
+                  SUPABASE_OP_MAP[propName],
+                  fromMatch[1],
+                  astNode.getText(sf)
+                );
+              }
+            }
+
+            // Drizzle ORM: db.select().from(tbl) | db.insert/update/delete(tbl)
+            if (propName === "from" && astNode.arguments[0]) {
+              const chainText = objExpr.getText(sf);
+              if (/\bdb\s*\.\s*select\b/i.test(chainText)) {
+                const tbl =
+                  astNode.arguments[0]
+                    .getText(sf)
+                    .replace(/['"`]/g, "")
+                    .split(".")
+                    .pop() ?? "";
+                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tbl)) {
+                  recordDbQuery("SELECT", tbl, astNode.getText(sf));
+                }
+              }
+            }
+            if (
+              (propName === "insert" ||
+                propName === "update" ||
+                propName === "delete") &&
+              astNode.arguments[0] &&
+              objName &&
+              /^(?:db|drizzle|tx)$/i.test(objName)
+            ) {
+              const tbl =
+                astNode.arguments[0]
+                  .getText(sf)
+                  .replace(/['"`]/g, "")
+                  .split(".")
+                  .pop() ?? "";
+              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tbl)) {
+                recordDbQuery(propName.toUpperCase(), tbl, astNode.getText(sf));
+              }
+            }
+
+            // Mongoose / TypeORM: UserModel.find(...) / userRepo.findOne(...)
+            if (
+              propName in MONGOOSE_OP_MAP &&
+              objName &&
+              (/Model$/.test(objName) || /Repo(?:sitory)?$/i.test(objName))
+            ) {
+              const tbl = objName.replace(/(?:Model|Repository|Repo)$/i, "");
+              if (tbl) {
+                recordDbQuery(
+                  MONGOOSE_OP_MAP[propName],
+                  tbl,
+                  astNode.getText(sf)
+                );
               }
             }
 
@@ -911,6 +1164,115 @@ export class TsModulePlugin implements AnalyzerPlugin {
       };
 
       visit(sf);
+
+      // 5. Next.js App Router: app/api/**/route.ts exporting GET/POST/PUT/PATCH/DELETE
+      const nextRoutePath = inferNextJsRoutePath(file.relPath);
+      if (nextRoutePath) {
+        for (const sym of [...node.symbols]) {
+          if (sym.exported && NEXT_HTTP_EXPORTS.has(sym.name)) {
+            const method = sym.name;
+            const routeId = `route:${nodeId}:${method}:${nextRoutePath}:${sym.line}`;
+            const symId = symbolNodeId(nodeId, `route:${method}:${nextRoutePath}`);
+            ctx.expressRoutes.push({
+              id: routeId,
+              nodeId,
+              fileAbs: file.absPath,
+              fileRel: file.relPath,
+              method,
+              localPath: nextRoutePath,
+              fullPath: nextRoutePath,
+              handlerName: sym.name,
+              handlerTargetNodeId: nodeId,
+              symbolId: symId,
+              line: sym.line,
+              isMountedOnApp: true,
+            });
+            registerSymbol(
+              {
+                id: symId,
+                name: `${method} ${nextRoutePath}`,
+                kind: "route",
+                exported: true,
+                line: sym.line,
+                httpMethod: method,
+                httpPath: nextRoutePath,
+                detail: "Next.js Route Handler",
+              },
+              true
+            );
+          }
+        }
+      }
+
+      // 6. NestJS Decorators (@Controller + @Get/@Post/...) & Constructor DI
+      for (const stmt of sf.statements) {
+        if (!ts.isClassDeclaration(stmt)) continue;
+
+        // Constructor DI mapping: constructor(private readonly svc: MyService)
+        for (const member of stmt.members) {
+          if (!ts.isConstructorDeclaration(member)) continue;
+          for (const param of member.parameters) {
+            if (
+              ts.isIdentifier(param.name) &&
+              param.type &&
+              ts.isTypeReferenceNode(param.type) &&
+              ts.isIdentifier(param.type.typeName)
+            ) {
+              const typeBinding = importMap.get(param.type.typeName.text);
+              if (typeBinding) {
+                importMap.set(param.name.text, {
+                  targetNodeId: typeBinding.targetNodeId,
+                  isNamespace: true,
+                });
+              }
+            }
+          }
+        }
+
+        const ctrlDec = getDecoratorArg(stmt, new Set(["Controller"]));
+        if (!ctrlDec) continue;
+        const ctrlPrefix = ctrlDec.arg ? joinUrlSegments("", ctrlDec.arg) : "";
+
+        for (const member of stmt.members) {
+          if (!ts.isMethodDeclaration(member) || !member.name) continue;
+          const httpDec = getDecoratorArg(member, NEST_HTTP_DECORATORS);
+          if (!httpDec) continue;
+          const method = httpDec.name.toUpperCase();
+          const localPath = httpDec.arg ? joinUrlSegments("", httpDec.arg) : "/";
+          const fullPath = joinUrlSegments(ctrlPrefix, localPath);
+          const line = getLineNumber(sf, member.getStart(sf));
+          const mName = member.name.getText(sf);
+          const routeId = `route:${nodeId}:${method}:${fullPath}:${line}`;
+          const symId = symbolNodeId(nodeId, `route:${method}:${fullPath}`);
+          ctx.expressRoutes.push({
+            id: routeId,
+            nodeId,
+            fileAbs: file.absPath,
+            fileRel: file.relPath,
+            method,
+            localPath: fullPath,
+            fullPath,
+            handlerName: mName,
+            handlerTargetNodeId: nodeId,
+            symbolId: symId,
+            line,
+            isMountedOnApp: true,
+          });
+          registerSymbol(
+            {
+              id: symId,
+              name: `${method} ${fullPath}`,
+              kind: "route",
+              exported: true,
+              line,
+              httpMethod: method,
+              httpPath: fullPath,
+              detail: `NestJS → ${mName}()`,
+            },
+            true
+          );
+        }
+      }
     }
 
     // Second pass: resolve satellite symbol-to-symbol call edges

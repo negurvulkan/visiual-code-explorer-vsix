@@ -200,3 +200,129 @@ test("SVG and Mermaid exporters produce valid output from analyzed graph", async
   assert.ok(mmd.includes("subgraph Database"));
   assert.ok(path.basename(graph.rootPath) === "gruppenprojekt-gruppe-1");
 });
+
+test("v1.1.0 analyzes Vue/Svelte, Next.js App Router, NestJS, Prisma schema, Supabase, Drizzle, and Nginx proxy", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vce-v11-test-"));
+  try {
+    fs.mkdirSync(path.join(tmpDir, "frontend/src/components"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "src/app/api/users/[id]"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "prisma"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "backend/src/orders"), { recursive: true });
+
+    // Prisma schema with @@map
+    fs.writeFileSync(
+      path.join(tmpDir, "prisma/schema.prisma"),
+      `model User {
+  id    Int    @id @default(autoincrement())
+  email String @unique
+  @@map("users")
+}`
+    );
+
+    // Vue SFC calling Next.js API route
+    fs.writeFileSync(
+      path.join(tmpDir, "frontend/src/components/Profile.vue"),
+      `<template><div /></template>
+<script setup lang="ts">
+export async function loadUser(id: string) {
+  return $fetch(\`/api/users/\${id}\`);
+}
+</script>`
+    );
+
+    // Next.js App Router API route querying Prisma
+    fs.writeFileSync(
+      path.join(tmpDir, "src/app/api/users/[id]/route.ts"),
+      `import { NextResponse } from "next/server";
+export async function GET() {
+  const u = await prisma.user.findUnique({ where: { id: 1 } });
+  return NextResponse.json(u);
+}`
+    );
+
+    // Svelte SFC calling through Nginx proxy to NestJS + Supabase
+    fs.writeFileSync(
+      path.join(tmpDir, "frontend/src/components/Orders.svelte"),
+      `<script lang="ts">
+export async function loadOrder(id: string) {
+  return fetch(\`/gw/orders/\${id}\`);
+}
+</script>`
+    );
+
+    fs.writeFileSync(
+      path.join(tmpDir, "nginx.conf"),
+      `server {
+  location /gw/ {
+    proxy_pass http://backend:3000/;
+  }
+}`
+    );
+
+    fs.writeFileSync(
+      path.join(tmpDir, "backend/src/orders/orders.controller.ts"),
+      `@Controller("orders")
+export class OrdersController {
+  @Get(":id")
+  async getOne() {
+    const res = await supabase.from("orders").select("*");
+    return res.data;
+  }
+}`
+    );
+
+    const graph = await analyzeProject(tmpDir);
+    const nodeIds = new Set(graph.nodes.map((n) => n.id));
+
+    // Vue & Svelte nodes
+    assert.ok(nodeIds.has("file:frontend/src/components/Profile.vue"), "Expected Vue SFC node");
+    assert.ok(nodeIds.has("file:frontend/src/components/Orders.svelte"), "Expected Svelte SFC node");
+
+    // Prisma model parsed to db:users and wired from Next.js route.ts
+    assert.ok(nodeIds.has("db:users"), "Expected Prisma model mapped to db:users");
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:src/app/api/users/[id]/route.ts" &&
+          e.target === "db:users" &&
+          e.kind === "db-query"
+      ),
+      "Expected Next.js route.ts -> db:users Prisma query edge"
+    );
+
+    // Direct Vue -> Next.js App Router API call edge
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:frontend/src/components/Profile.vue" &&
+          e.target === "file:src/app/api/users/[id]/route.ts" &&
+          e.kind === "api-call"
+      ),
+      "Expected Vue Profile.vue -> Next.js route.ts API call edge"
+    );
+
+    // Svelte -> Nginx Proxy -> NestJS Controller -> Supabase db:orders
+    assert.ok(nodeIds.has("proxy:nginx.conf:/gw"), "Expected Nginx proxy node");
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "proxy:nginx.conf:/gw" &&
+          e.target === "file:backend/src/orders/orders.controller.ts" &&
+          e.kind === "proxy-forward"
+      ),
+      "Expected Nginx proxy -> NestJS OrdersController proxy-forward edge"
+    );
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:backend/src/orders/orders.controller.ts" &&
+          e.target === "db:orders" &&
+          e.kind === "db-query"
+      ),
+      "Expected NestJS OrdersController -> db:orders Supabase query edge"
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,8 +1,8 @@
 {
   "name": "visual-code-explorer",
   "displayName": "Visual Code Explorer",
-  "description": "Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects — visualizes Frontend, Proxy, Backend, Database, and Docker wiring.",
-  "version": "1.0.1",
+  "description": "Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS projects — React, Vue, Svelte, Astro, Angular, Next.js, Express, Fastify, Hono, NestJS, Prisma, Drizzle, Supabase, SQL, Vite, Nginx & Docker.",
+  "version": "1.1.0",
   "license": "MIT",
   "author": "Hanjo Winter",
   "publisher": "hanjo-winter",

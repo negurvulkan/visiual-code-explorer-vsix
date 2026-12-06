@@ -63,13 +63,71 @@ function parseCreateTables(
   return results;
 }
 
+function parsePrismaModels(
+  prismaText: string
+): {
+  tableName: string;
+  modelName: string;
+  line: number;
+  columns: { name: string; type: string; line: number }[];
+}[] {
+  const results: {
+    tableName: string;
+    modelName: string;
+    line: number;
+    columns: { name: string; type: string; line: number }[];
+  }[] = [];
+
+  const modelRe = /^\s*model\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{([\s\S]*?)^\s*\}/gm;
+  let match: RegExpExecArray | null;
+  while ((match = modelRe.exec(prismaText)) !== null) {
+    const modelName = match[1];
+    const body = match[2];
+    const startLine = prismaText.slice(0, match.index).split("\n").length;
+    const bodyStartLine =
+      prismaText.slice(0, match.index + match[0].indexOf("{")).split("\n").length;
+
+    let mappedName: string | undefined;
+    const columns: { name: string; type: string; line: number }[] = [];
+    const lines = body.split("\n");
+
+    for (let i = 0; i < lines.length; i++) {
+      const cleaned = lines[i].replace(/\/\/.*$/, "").trim();
+      if (!cleaned) continue;
+      const mapMatch = cleaned.match(/^@@map\(\s*["']([^"']+)["']\s*\)/);
+      if (mapMatch) {
+        mappedName = mapMatch[1].toLowerCase();
+        continue;
+      }
+      if (cleaned.startsWith("@@")) continue;
+      const colMatch = cleaned.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s+([a-zA-Z0-9_\[\]?]+)/);
+      if (colMatch) {
+        columns.push({
+          name: colMatch[1],
+          type: colMatch[2],
+          line: bodyStartLine + i,
+        });
+      }
+    }
+
+    results.push({
+      tableName: mappedName ?? modelName.toLowerCase(),
+      modelName,
+      line: startLine,
+      columns,
+    });
+  }
+
+  return results;
+}
+
 export class SqlSchemaPlugin implements AnalyzerPlugin {
   readonly name = "sql-schema-analyzer";
 
   run(ctx: AnalyzerContext): void {
-    // 1. Parse .sql schema files
+    // 1. Parse .sql and .prisma schema files
     for (const file of ctx.files) {
-      if (file.ext !== ".sql") {
+      if (file.ext !== ".sql" && file.ext !== ".prisma") {
         continue;
       }
       let text = "";
@@ -79,7 +137,23 @@ export class SqlSchemaPlugin implements AnalyzerPlugin {
         continue;
       }
 
-      const tables = parseCreateTables(text);
+      const tables =
+        file.ext === ".prisma"
+          ? parsePrismaModels(text).map((m) => ({
+              tableName: m.tableName,
+              modelAlias: m.modelName.toLowerCase(),
+              line: m.line,
+              columns: m.columns,
+              kindLabel: `Prisma Model (${m.columns.length} fields)`,
+            }))
+          : parseCreateTables(text).map((t) => ({
+              tableName: t.tableName,
+              modelAlias: undefined as string | undefined,
+              line: t.line,
+              columns: t.columns,
+              kindLabel: `DB Table (${t.columns.length} cols)`,
+            }));
+
       for (const tbl of tables) {
         const nodeId = dbTableNodeId(tbl.tableName);
         const location = {
@@ -93,20 +167,24 @@ export class SqlSchemaPlugin implements AnalyzerPlugin {
           name: `${c.name}: ${c.type}`,
           kind: "column",
           line: c.line,
-          detail: "SQL Column",
+          detail: file.ext === ".prisma" ? "Prisma Field" : "SQL Column",
         }));
 
-        ctx.dbTables.set(tbl.tableName, {
+        const tableMeta = {
           tableName: tbl.tableName,
           nodeId,
           columns: tbl.columns,
           location,
-        });
+        };
+        ctx.dbTables.set(tbl.tableName, tableMeta);
+        if (tbl.modelAlias && tbl.modelAlias !== tbl.tableName) {
+          ctx.dbTables.set(tbl.modelAlias, tableMeta);
+        }
 
         ctx.addNode({
           id: nodeId,
           label: tbl.tableName,
-          sublabel: `DB Table (${tbl.columns.length} cols)`,
+          sublabel: tbl.kindLabel,
           kind: "db-table",
           layer: "database",
           role: "table",
@@ -123,10 +201,11 @@ export class SqlSchemaPlugin implements AnalyzerPlugin {
       }
     }
 
-    // 2. Wire SQL queries from backend repositories/modules -> DB tables
+    // 2. Wire SQL/ORM queries from backend repositories/modules -> DB tables
     for (const q of ctx.sqlQueries) {
       const tblKey = q.tableName.toLowerCase();
-      let tableId = dbTableNodeId(tblKey);
+      const mapped = ctx.dbTables.get(tblKey);
+      const tableId = mapped?.nodeId ?? dbTableNodeId(tblKey);
 
       if (!ctx.nodes.has(tableId)) {
         // Create inferred table node so query still visualizes cleanly

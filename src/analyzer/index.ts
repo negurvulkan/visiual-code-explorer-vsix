@@ -9,6 +9,7 @@ import type {
 import { scanProjectFiles } from "./fileScanner";
 import { DiagnosticsPlugin } from "./plugins/diagnosticsPlugin";
 import { DockerAndEnvPlugin } from "./plugins/dockerEnvPlugin";
+import { GoJavaModulePlugin } from "./plugins/goJavaModulePlugin";
 import { ProxyAndApiBridgePlugin } from "./plugins/proxyPlugin";
 import { PythonModulePlugin } from "./plugins/pythonModulePlugin";
 import { SqlSchemaPlugin } from "./plugins/sqlSchemaPlugin";
@@ -49,6 +50,8 @@ function inferLayerFromPath(relPath: string): LayerKind {
 
   if (
     lower.endsWith(".py") ||
+    lower.endsWith(".go") ||
+    lower.endsWith(".java") ||
     segs.includes("backend") ||
     segs.includes("server") ||
     segs.includes("api") ||
@@ -76,6 +79,7 @@ export function createDefaultPlugins(): AnalyzerPlugin[] {
   return [
     new TsModulePlugin(),
     new PythonModulePlugin(),
+    new GoJavaModulePlugin(),
     new ProxyAndApiBridgePlugin(),
     new SqlSchemaPlugin(),
     new DockerAndEnvPlugin(),

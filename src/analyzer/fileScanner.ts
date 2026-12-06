@@ -32,6 +32,8 @@ const RELEVANT_EXTENSIONS = new Set([
   ".svelte",
   ".astro",
   ".py",
+  ".go",
+  ".java",
   ".sql",
   ".prisma",
   ".conf",

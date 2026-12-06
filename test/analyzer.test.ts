@@ -432,3 +432,143 @@ app.include_router(users.router)
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("v1.3.0 analyzes polyglot Go (Gin/GORM) & Java (Spring Boot/JPA) architecture wiring", async () => {
+  const os = await import("node:os");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vce-go-java-test-"));
+  try {
+    fs.mkdirSync(path.join(tmpDir, "frontend/src"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "go-backend/service"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "java-backend/src/main/java/com/acme"), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(tmpDir, "frontend/vite.config.ts"),
+      `export default { server: { proxy: { "/api": { target: "http://backend:8080", rewrite: (p) => p.replace(/^\\/api/, "") } } } };`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "frontend/src/api.ts"),
+      `export const getBook = (id: number) => fetch(\`/api/books/\${id}\`);
+export const getCustomer = (id: number) => fetch(\`/api/customers/\${id}\`);`
+    );
+    fs.writeFileSync(path.join(tmpDir, ".env"), `GO_DSN=postgres://localhost/books\nSPRING_SECRET=ok\n`);
+
+    // Go Gin + GORM model
+    fs.writeFileSync(
+      path.join(tmpDir, "go-backend/service/book.go"),
+      `package service
+import "os"
+type Book struct {
+    ID    uint \`gorm:"primaryKey"\`
+    Title string \`gorm:"not null"\`
+}
+func FindBook(id int) {
+    _ = os.Getenv("GO_DSN")
+    db.First(&book, id)
+}
+`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "go-backend/main.go"),
+      `package main
+import (
+    "github.com/gin-gonic/gin"
+    "myapp/go-backend/service"
+)
+func main() {
+    r := gin.Default()
+    r.GET("/books/:id", service.FindBook)
+}
+`
+    );
+
+    // Java Spring Boot @Entity + @Service + @RestController
+    fs.writeFileSync(
+      path.join(tmpDir, "java-backend/src/main/java/com/acme/Customer.java"),
+      `package com.acme;
+@Entity
+@Table(name = "customers")
+public class Customer {
+    private Long id;
+    private String name;
+}
+`
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "java-backend/src/main/java/com/acme/CustomerController.java"),
+      `package com.acme;
+import org.springframework.web.bind.annotation.RestController;
+@RestController
+@RequestMapping("/customers")
+public class CustomerController {
+    @Value("\${SPRING_SECRET}")
+    private String secret;
+    private final CustomerRepository customerRepository;
+
+    @GetMapping("/{id}")
+    public Customer getOne(Long id) {
+        return customerRepository.findById(id);
+    }
+}
+`
+    );
+
+    const graph = await analyzeProject(tmpDir);
+    const nodeIds = new Set(graph.nodes.map((n) => n.id));
+
+    // Go assertions
+    assert.ok(nodeIds.has("file:go-backend/main.go"), "Expected Go main.go node");
+    assert.ok(nodeIds.has("db:book"), "Expected GORM Book struct mapped to db:book");
+    assert.ok(nodeIds.has("pkg:github.com/gin-gonic/gin"), "Expected external Go module pkg:github.com/gin-gonic/gin");
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "proxy:frontend/vite.config.ts:/api" &&
+          e.target === "file:go-backend/main.go" &&
+          e.kind === "proxy-forward"
+      ),
+      "Expected Vite proxy -> Go Gin main.go proxy-forward edge"
+    );
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:go-backend/service/book.go" &&
+          e.target === "env:GO_DSN" &&
+          e.kind === "env-use"
+      ),
+      "Expected Go service -> env:GO_DSN edge"
+    );
+
+    // Java Spring Boot assertions
+    assert.ok(nodeIds.has("db:customers"), "Expected JPA @Entity @Table(name='customers') -> db:customers");
+    assert.ok(nodeIds.has("pkg:org.springframework"), "Expected external Maven pkg:org.springframework");
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "proxy:frontend/vite.config.ts:/api" &&
+          e.target === "file:java-backend/src/main/java/com/acme/CustomerController.java" &&
+          e.kind === "proxy-forward"
+      ),
+      "Expected Vite proxy -> Spring CustomerController proxy-forward edge"
+    );
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:java-backend/src/main/java/com/acme/CustomerController.java" &&
+          e.target === "db:customers" &&
+          e.kind === "db-query"
+      ),
+      "Expected Spring CustomerController -> db:customers JPA query edge"
+    );
+    assert.ok(
+      graph.edges.some(
+        (e) =>
+          e.source === "file:java-backend/src/main/java/com/acme/CustomerController.java" &&
+          e.target === "env:SPRING_SECRET" &&
+          e.kind === "env-use"
+      ),
+      "Expected Spring CustomerController -> env:SPRING_SECRET edge"
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,8 +1,8 @@
 {
   "name": "visual-code-explorer",
   "displayName": "Visual Code Explorer",
-  "description": "Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS & Python projects — React, Vue, Svelte, Astro, Angular, Next.js, Express, Fastify, Hono, NestJS, Python FastAPI, Flask, Django, SQLAlchemy, Prisma, Drizzle, Supabase, SQL, Vite, Nginx & Docker.",
-  "version": "1.2.0",
+  "description": "Interactive Obsidian-style force-directed architecture graph for full-stack JS/TS, Python, Go & Java projects — React, Vue, Svelte, Astro, Angular, Next.js, Express, Fastify, Hono, NestJS, FastAPI, Flask, Django, Go Gin/Echo/Fiber/Chi, Java Spring Boot, Prisma, Drizzle, Supabase, SQLAlchemy, GORM, JPA, SQL, Vite, Nginx & Docker.",
+  "version": "1.3.0",
   "license": "MIT",
   "author": "Hanjo Winter",
   "publisher": "hanjo-winter",

@@ -2,7 +2,7 @@
 
 By **Hanjo Winter**
 
-Interactive Obsidian-style force-directed architecture graph for full-stack **JS/TS & Python** projects (**React, Vue, Svelte, Astro, Angular, Next.js, Express, Fastify, Hono, Koa, NestJS, Python FastAPI, Flask, Django, SQLAlchemy, Prisma, Drizzle, Supabase, Mongoose, SQL, Vite, Nginx & Docker**). Visualizes how **Frontend modules, Reverse Proxies, Backend layers, Database schemas/tables, Docker Compose services, `.env` variables, and external npm/PyPI packages** connect together.
+Interactive Obsidian-style force-directed architecture graph for full-stack **JS/TS, Python, Go & Java** projects (**React, Vue, Svelte, Astro, Angular, Next.js, Express, Fastify, Hono, Koa, NestJS, Python FastAPI, Flask, Django, Go Gin/Echo/Fiber/Chi, Java Spring Boot, Prisma, Drizzle, Supabase, SQLAlchemy, GORM, JPA, SQL, Vite, Nginx & Docker**). Visualizes how **Frontend modules, Reverse Proxies, Backend layers, Database schemas/tables, Docker Compose services, `.env` variables, and external npm/PyPI/Go/Maven packages** connect together.
 
 ## Features
 

@@ -2,6 +2,14 @@
 
 All notable changes to **Visual Code Explorer** will be documented in this file.
 
+## [1.3.0] - 2026-12-06
+
+### Added
+- **Go Language Support (`GoJavaModulePlugin`, 100% local)**:
+  - Analyzes `.go` modules, internal package imports, external Go modules (e.g. `github.com/gin-gonic/gin`), exported function/method satellites, `os.Getenv`/`os.LookupEnv` env vars, GORM struct models (`gorm:`/`db:` tags) as DB Table nodes, GORM/SQL queries, and Gin/Echo/Fiber/Chi/`net/http` routes bridged seamlessly to Frontend proxies.
+- **Java & Spring Boot Support (`GoJavaModulePlugin`, 100% local)**:
+  - Analyzes `.java` classes, internal/same-package imports & Spring DI fields, external Maven packages, `@Entity`/`@Table` JPA models as DB Table nodes with columns, Spring Data JPA & JDBC queries, `System.getenv` / `@Value("${...}")` env vars, and `@RestController` / `@RequestMapping` / `@GetMapping`..`@DeleteMapping` routes.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added
